@@ -435,6 +435,7 @@ const c_source_files = [_][]const u8{
     "trace.c",
     "urth.c",
     "vortex.c",
+    "wild.c",
     "xtract.c",
     "zave.c",
 };
@@ -466,6 +467,7 @@ const install_headers = [_][]const u8{
     "urth.h",
     "version.h",
     "vortex.h",
+    "wild.h",
     "xtract.h",
     "zave.h",
     "verstable.h",

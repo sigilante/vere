@@ -1612,6 +1612,362 @@ _test_full_bail(void)
   return ret_i;
 }
 
+/* --------------------------------------------------------------------------
+** Stateless %wild (wilt) dashboard & negative-cache tests
+** -------------------------------------------------------------------------- */
+
+static c3_w _wild_test_hits = 0;
+
+static u3_weak
+_wild_test_dec_bare(u3_noun bus)
+{
+  if ( (c3n == u3ud(bus)) || (0 == bus) ) {
+    return u3_none;
+  }
+  if ( c3y == u3a_is_cat(bus) ) {
+    return bus - 1;
+  }
+  return u3qa_dec(bus);
+}
+
+static u3_weak
+_wild_test_dec_driver(u3_noun bus)
+{
+  u3_weak pro = _wild_test_dec_bare(bus);
+  if ( u3_none != pro ) {
+    _wild_test_hits++;
+  }
+  return pro;
+}
+
+static u3_weak
+_wild_test_even_dec_driver(u3_noun bus)
+{
+  if ( (c3n == u3ud(bus)) || (0 == bus) || (0 != (bus & 1)) ) {
+    return u3_none;  // punt on 0, cell, or odd
+  }
+  _wild_test_hits++;
+  return _wild_test_dec_bare(bus);
+}
+
+static u3_weak
+_wild_test_jock_len_driver(u3_noun bus)
+{
+  u3_weak xs = u3r_at(u3x_sam, bus);
+  if ( u3_none == xs ) {
+    return u3_none;
+  }
+  c3_d len_d = 0;
+  u3_noun cur = xs;
+  while ( u3_nul != cur ) {
+    if ( c3n == u3du(cur) ) {
+      return u3_none;
+    }
+    len_d++;
+    cur = u3t(cur);
+  }
+  _wild_test_hits++;
+  return u3i_chubs(1, &len_d);
+}
+
+/* Build guarded bare-subject decrement formula:
+**   if ?(a) or =(0 a): crash [0 0]
+**   else count i=0.. until +(i) == a, return i
+*/
+static u3_noun
+_wild_mk_dec_guard(void)
+{
+  //  loop battery B on [B [i a]]:
+  //    [6 [5 [4 [0 6]] [0 7]] [0 6] [9 2 [10 [6 [4 [0 6]]] [0 1]]]]
+  u3_noun loop_b = u3nq(
+    6,
+    u3nt(5, u3nt(4, 0, 6), u3nc(0, 7)),
+    u3nc(0, 6),
+    u3nt(9, 2, u3nt(10, u3nc(6, u3nt(4, 0, 6)), u3nc(0, 1)))
+  );
+  //  [8 [1 0] [8 [1 B] [9 2 [0 1]]]]
+  u3_noun count_up = u3nt(
+    8, u3nc(1, 0),
+    u3nt(8, u3nc(1, loop_b), u3nt(9, 2, u3nc(0, 1)))
+  );
+  //  [6 [3 [0 1]] [0 0] [6 [5 [1 0] [0 1]] [0 0] count_up]]
+  return u3nq(
+    6, u3nt(3, 0, 1), u3nc(0, 0),
+    u3nq(6, u3nt(5, u3nc(1, 0), u3nc(0, 1)), u3nc(0, 0), count_up)
+  );
+}
+
+static u3_noun
+_wild_wrap(const c3_c* lab_c, c3_w ver_w, const c3_y dig_y[32], u3_noun body)
+{
+  u3_noun clu = u3nt(u3i_string(lab_c), ver_w, u3i_bytes(32, dig_y));
+  return u3nt(11, u3nc(c3__wild, u3nc(1, clu)), body);
+}
+
+static c3_i
+_test_wild(void)
+{
+  c3_i ret_i = 1;
+  u3_noun dec_f = _wild_mk_dec_guard();
+  c3_y dig_y[32];
+  u3j_wild_digest(dec_f, dig_y);
+
+  //  Register test drivers
+  if ( c3n == u3j_wild_register("test-dec", 1, dig_y, _wild_test_dec_driver) ) {
+    fprintf(stderr, "wild: failed to register test-dec\r\n");
+    u3z(dec_f);
+    return 0;
+  }
+  if ( c3n == u3j_wild_register("test-even-dec", 1, dig_y, _wild_test_even_dec_driver) ) {
+    fprintf(stderr, "wild: failed to register test-even-dec\r\n");
+    u3z(dec_f);
+    return 0;
+  }
+
+  //  1. Exact digest match arms in tail/lose position (WLDB)
+  {
+    u3_noun fol = _wild_wrap("test-dec", 1, dig_y, u3k(dec_f));
+    _wild_test_hits = 0;
+    u3_noun pro = u3n_nock_on(10, u3k(fol));
+    if ( (9 != pro) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: exact match failed (pro=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              pro, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(pro);
+    u3z(fol);
+  }
+
+  //  2. Perturbed digest (1 bit flipped) de-arms cleanly & runs fallback
+  {
+    c3_y bad_y[32];
+    memcpy(bad_y, dig_y, 32);
+    bad_y[0] ^= 0x01;
+    u3_noun fol = _wild_wrap("test-dec", 1, bad_y, u3k(dec_f));
+    _wild_test_hits = 0;
+    u3_noun pro = u3n_nock_on(10, u3k(fol));
+    if ( (9 != pro) || (0 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: perturbed digest failed (pro=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              pro, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(pro);
+    u3z(fol);
+  }
+
+  //  3. Modified body with stale digest de-arms cleanly & runs modified body
+  {
+    u3_noun inc_f = u3nt(4, 0, 1);
+    u3_noun fol = _wild_wrap("test-dec", 1, dig_y, inc_f);
+    _wild_test_hits = 0;
+    u3_noun pro = u3n_nock_on(10, u3k(fol));
+    if ( (11 != pro) || (0 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: modified body failed (pro=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              pro, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(pro);
+    u3z(fol);
+  }
+
+  //  4a. Transparent constant-clue %spot debug hint normalizes & STILL arms
+  {
+    u3_noun hinted = u3nt(11, u3nc(c3__spot, u3nc(1, 42)), u3k(dec_f));
+    u3_noun fol = _wild_wrap("test-dec", 1, dig_y, hinted);
+    _wild_test_hits = 0;
+    u3_noun pro = u3n_nock_on(10, u3k(fol));
+    if ( (9 != pro) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: const %%spot norm failed (pro=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              pro, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(pro);
+    u3z(fol);
+  }
+
+  //  4b. Non-constant crashing %spot clue MUST NOT be stripped -> de-arms & crashes
+  {
+    u3_noun hinted = u3nt(11, u3nc(c3__spot, u3nc(0, 0)), u3k(dec_f));
+    u3_noun fol = _wild_wrap("test-dec", 1, dig_y, hinted);
+    _wild_test_hits = 0;
+    u3_noun ton = u3n_nock_an(10, u3k(fol));
+    if ( (c3n == u3du(ton)) || (2 != u3h(ton)) || (0 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: non-const %%spot soundness failed (hits=%" PRIc3_w ")\r\n",
+              _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(ton);
+    u3z(fol);
+  }
+
+  //  5. Non-constant crashing %wild clue MUST execute and crash (hint_not_transparent)
+  {
+    u3_noun fol = u3nt(11, u3nc(c3__wild, u3nc(0, 0)), u3nc(1, 99));
+    u3_noun ton = u3n_nock_an(10, u3k(fol));
+    if ( (c3n == u3du(ton)) || (2 != u3h(ton)) ) {
+      fprintf(stderr, "wild: non-const %%wild clue soundness failed\r\n");
+      ret_i = 0;
+    }
+    u3z(ton);
+    u3z(fol);
+  }
+
+  //  6. Three-valued soundness under +mock (u3n_nock_an):
+  //     value -> [0 pro] via driver; 0 and cell -> punt -> fallback -> [2 trace]
+  {
+    u3_noun fol = _wild_wrap("test-dec", 1, dig_y, u3k(dec_f));
+    _wild_test_hits = 0;
+
+    u3_noun t1 = u3n_nock_an(7, u3k(fol));
+    if ( (c3n == u3du(t1)) || (0 != u3h(t1)) || (6 != u3t(t1)) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: +mock value failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(t1);
+
+    u3_noun t2 = u3n_nock_an(0, u3k(fol));
+    if ( (c3n == u3du(t2)) || (2 != u3h(t2)) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: +mock dec(0) exit failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(t2);
+
+    u3_noun t3 = u3n_nock_an(u3nc(1, 2), u3k(fol));
+    if ( (c3n == u3du(t3)) || (2 != u3h(t3)) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: +mock dec(cell) exit failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(t3);
+    u3z(fol);
+  }
+
+  //  7. Keep-position (WKDB) hit AND punt-to-value AND punt-to-crash
+  {
+    //  autocons: [[11 [%wild ...] dec_f] [0 1]]
+    u3_noun w_keep = _wild_wrap("test-even-dec", 1, dig_y, u3k(dec_f));
+    u3_noun fol = u3nc(w_keep, u3nc(0, 1));
+    _wild_test_hits = 0;
+
+    //  Even (10): WKDB hits driver -> [9 10]
+    u3_noun p_even = u3n_nock_on(10, u3k(fol));
+    if ( (c3n == u3du(p_even)) || (9 != u3h(p_even)) || (10 != u3t(p_even)) ||
+         (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: WKDB hit failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(p_even);
+
+    //  Odd (11): WKDB punts -> fallback runs -> [10 11]
+    u3_noun p_odd = u3n_nock_on(11, u3k(fol));
+    if ( (c3n == u3du(p_odd)) || (10 != u3h(p_odd)) || (11 != u3t(p_odd)) ||
+         (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: WKDB punt-to-val failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(p_odd);
+
+    //  Zero (0): WKDB punts -> fallback crashes -> [2 ~] under +mock
+    u3_noun t_zero = u3n_nock_an(0, u3k(fol));
+    if ( (c3n == u3du(t_zero)) || (2 != u3h(t_zero)) || (1 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: WKDB punt-to-crash failed (hits=%" PRIc3_w ")\r\n", _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(t_zero);
+    u3z(fol);
+  }
+
+  //  8. %jock-len gate-convention + u3n_ream() re-resolution
+  {
+    //  Body for gate [bat [xs ctx]]: count list at +6
+    //  [8 [1 0] [8 [1 loop] [9 2 [0 1]]]] where subject is [loop [acc [bat [xs ctx]]]]
+    //    acc=+6, xs=+28 (=6 inside +7, wait: +7 is [bat [xs ctx]], +14=bat, +15=[xs ctx], +30=xs!)
+    //  Actually simpler: [7 [0 6] [8 [1 0] [8 [1 B] [9 2 [0 1]]]]]
+    //  After [7 [0 6] ...]: subject is xs!
+    //  After [8 [1 0] ...]: [0 xs] (+2=acc, +3=xs)
+    //  After [8 [1 B] ...]: [B [0 xs]] (+2=B, +6=acc, +7=xs)
+    //  B: [6 [5 [1 0] [0 7]] [0 6] [9 2 [[0 2] [4 [0 6]] [0 15]]]]
+    //     Wait: if xs is cell [h t], +15 is t!
+    u3_noun len_b = u3nq(
+      6,
+      u3nt(5, u3nc(1, 0), u3nc(0, 7)),
+      u3nc(0, 6),
+      u3nt(9, 2, u3nt(u3nc(0, 2), u3nt(4, 0, 6), u3nc(0, 15)))
+    );
+    u3_noun len_body = u3nt(
+      7, u3nc(0, 6),
+      u3nt(8, u3nc(1, 0), u3nt(8, u3nc(1, len_b), u3nt(9, 2, u3nc(0, 1))))
+    );
+    c3_y ldig_y[32];
+    u3j_wild_digest(len_body, ldig_y);
+    if ( c3n == u3j_wild_register("jock-len-test", 1, ldig_y, _wild_test_jock_len_driver) ) {
+      fprintf(stderr, "wild: failed to register jock-len-test\r\n");
+      ret_i = 0;
+    }
+    u3_noun w_len = _wild_wrap("jock-len-test", 1, ldig_y, u3k(len_body));
+    u3_noun xs    = u3nq(10, 20, 30, u3_nul);
+    u3_noun gate  = u3nt(u3k(w_len), xs, u3_nul);
+
+    _wild_test_hits = 0;
+    //  Run via Nock 9 [9 2 [0 1]] (exercises negative cache + WLDB together!)
+    u3_noun call_f = u3nt(9, 2, u3nc(0, 1));
+    u3p(u3n_prog) call_p = u3n_find(u3_nul, call_f);
+    u3_noun p1 = u3n_burn(call_p, u3k(gate));
+    {
+      const c3_c* off_c = getenv("U3_NEG_CACHE_OFF");
+      if ( !off_c || ('1' != off_c[0]) ) {
+        u3n_prog* pog_u = u3to(u3n_prog, call_p);
+        if ( (0 == pog_u->cal_u.len_w) || (0 == pog_u->cal_u.sit_u[0].neg_w) ) {
+          fprintf(stderr, "wild: negative cache did not arm on unregistered Nock 9 site\r\n");
+          ret_i = 0;
+        }
+      }
+    }
+    u3_noun p2 = u3n_burn(call_p, u3k(gate));
+    if ( (3 != p1) || (3 != p2) || (2 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: jock-len Nock 9 failed (p1=%" PRIc3_w " p2=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              p1, p2, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(p1); u3z(p2);
+
+    //  Improper list [10 20]: driver punts -> fallback crashes on [0 15] of atom 20
+    u3_noun bad_gate = u3nt(u3k(w_len), u3nc(10, 20), u3_nul);
+    u3_noun t_bad = u3n_nock_an(bad_gate, u3k(call_f));
+    if ( (c3n == u3du(t_bad)) || (2 != u3h(t_bad)) || (2 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: jock-len improper list punt failed (hits=%" PRIc3_w ")\r\n",
+              _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(t_bad);
+
+    //  Checkpoint restore simulation: u3n_ream() clears neg_w & re-resolves wil_u->fun_f
+    u3n_ream();
+    if ( 0 != u3to(u3n_prog, call_p)->cal_u.sit_u[0].neg_w ) {
+      fprintf(stderr, "wild: u3n_ream did not clear site neg_w\r\n");
+      ret_i = 0;
+    }
+    u3_noun p3 = u3n_burn(call_p, u3k(gate));
+    if ( (3 != p3) || (3 != _wild_test_hits) ) {
+      fprintf(stderr, "wild: post-ream execution failed (p3=%" PRIc3_w " hits=%" PRIc3_w ")\r\n",
+              p3, _wild_test_hits);
+      ret_i = 0;
+    }
+    u3z(p3);
+
+    u3z(call_f);
+    u3z(gate);
+    u3z(w_len);
+    u3z(len_body);
+  }
+
+  //  Clean up test entries and bytecode cache so leak check stays pristine
+  u3j_wild_clear_extra();
+  u3n_reclaim();
+  u3z(dec_f);
+
+  return ret_i;
+}
+
 int
 main(int argc, char* argv[])
 {
@@ -1730,6 +2086,12 @@ main(int argc, char* argv[])
     exit(1);
   }
   fprintf(stderr, "test huge bail: ok\r\n");
+
+  if ( !_test_wild() ) {
+    fprintf(stderr, "test wild: failed\r\n");
+    exit(1);
+  }
+  fprintf(stderr, "test wild: ok\r\n");
 
   //  GC, failing on a leak
   //

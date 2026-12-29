@@ -8,11 +8,13 @@
 #include "jets.h"
 #include "jets/k.h"
 #include "jets/q.h"
+#include "log.h"
 #include "manage.h"
 #include "options.h"
 #include "retrieve.h"
 #include "trace.h"
 #include "vortex.h"
+#include "wild.h"
 #include "xtract.h"
 #include "zave.h"
 #include "events.h"
@@ -536,7 +538,12 @@ _n_nock_on(u3_noun bus, u3_noun fol)
   X(KUTS, "kuts", &&do_kuts),  /* 92: c3_s */                                  \
   X(KITB, "kitb", &&do_kitb),  /* 93: c3_b */                                  \
   X(KITS, "kits", &&do_kits),  /* 94: c3_s */                                  \
-  X(LAST,   NULL,      NULL),  /* 95 */
+  /* nock 11: wild (lose / keep) */                                            \
+  X(WLDB, "wldb", &&do_wldb),  /* 95: c3_b */                                  \
+  X(WLDS, "wlds", &&do_wlds),  /* 96: c3_s */                                  \
+  X(WKDB, "wkdb", &&do_wkdb),  /* 97: c3_b */                                  \
+  X(WKDS, "wkds", &&do_wkds),  /* 98: c3_s */                                  \
+  X(LAST,   NULL,      NULL),  /* 99 */
 
 // Opcodes. Define X to select the enum name from OPCODES.
 #define X(opcode, name, indirect_jump) opcode
@@ -556,6 +563,7 @@ _n_arg(c3_y cod_y)
     case BUSH: case BAST: case BALT:
     case MUTB: case KUTB: case MITB: case KITB:
     case HILB: case HINB:
+    case WLDB: case WKDB:
       return sizeof(c3_y);
 
     case FASK: case FASL: case FISL: case FISK:
@@ -565,6 +573,7 @@ _n_arg(c3_y cod_y)
     case SUSH: case SAST: case SALT:
     case MUTS: case KUTS: case MITS: case KITS:
     case HILS: case HINS:
+    case WLDS: case WKDS:
       return sizeof(c3_s);
 
     case SWIP: case SWIN:
@@ -580,7 +589,7 @@ _n_arg(c3_y cod_y)
 /* _n_melt(): measure space for list of ops (from _n_comp) */
 static u3_noun
 _n_melt(u3_noun ops, c3_w* byc_w, c3_w* cal_w,
-        c3_w* reg_w, c3_w* lit_w, c3_w* mem_w)
+        c3_w* reg_w, c3_w* lit_w, c3_w* mem_w, c3_w* wil_w)
 {
   c3_w len_w = u3qb_lent(ops),
        i_w = len_w - 1,
@@ -654,11 +663,33 @@ _n_melt(u3_noun ops, c3_w* byc_w, c3_w* cal_w,
           break;
         }
 
+        case WLDB: case WKDB: {
+          c3_h tot_l = 0,
+               sip_l = u3h(u3t(op));
+          c3_w j_w, k_w = i_w;
+          for ( j_w = 0; j_w < sip_l; ++j_w ) {
+            tot_l += siz_y[++k_w];
+          }
+          sip = u3nc(tot_l, sip);
+          a_w = (*wil_w)++;
+          if ( a_w <= 0xFF ) {
+            siz_y[i_w] = 2;
+          }
+          else if ( a_w <= 0xFFFF ) {
+            siz_y[i_w] = 3;
+          }
+          else {
+            fprintf(stderr, "_n_melt(): over 2^16 wild sites.\r\n");
+            u3_assert(0);
+          }
+          break;
+        }
+
         case SIPS: case SINS: case SWIP: case SWIN:
         case SAST: case SALT: case KICS: case TICS:
         case FISK: case FISL: case SUSH: case SANS:
         case LISL: case LISK: case SKIS: case SLIS:
-        case HILS: case HINS:
+        case HILS: case HINS: case WLDS: case WKDS:
           u3_assert(0); //overflows
           break;
 
@@ -715,16 +746,17 @@ _n_prog_dat(u3n_prog* pog_u)
  */
 static u3n_prog*
 _n_prog_new(c3_w byc_w, c3_w cal_w,
-            c3_w reg_w, c3_w lit_w, c3_w mem_w)
+            c3_w reg_w, c3_w lit_w, c3_w mem_w, c3_w wil_w)
 {
   c3_w cab_w = (sizeof(u3j_site) * cal_w),
+       wib_w = (sizeof(u3n_wild) * wil_w),
        reb_w = (sizeof(u3j_rite) * reg_w),
        lib_w = (sizeof(u3_noun) * lit_w),
        meb_w = (sizeof(u3n_memo) * mem_w),
        pad_w = (8 - byc_w % 8) % 8,
        pod_w = lit_w % 2,
        ped_w = mem_w % 2,
-       dat_w = byc_w + cab_w + reb_w + lib_w + meb_w + pad_w +
+       dat_w = byc_w + cab_w + wib_w + reb_w + lib_w + meb_w + pad_w +
                (pod_w * sizeof(u3_noun)) + (ped_w * sizeof(u3n_memo));
 
   u3n_prog* pog_u     = u3a_malloc(sizeof(u3n_prog) + dat_w);
@@ -741,8 +773,11 @@ _n_prog_new(c3_w byc_w, c3_w cal_w,
   pog_u->cal_u.len_w = cal_w;
   pog_u->cal_u.sit_u = (u3j_site*) (pog_u->mem_u.sot_u + pog_u->mem_u.len_w + ped_w);
 
+  pog_u->wil_u.len_w = wil_w;
+  pog_u->wil_u.sot_u = (u3n_wild*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+
   pog_u->reg_u.len_w = reg_w;
-  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->wil_u.sot_u + pog_u->wil_u.len_w);
 
   return pog_u;
 }
@@ -754,12 +789,13 @@ static u3n_prog*
 _n_prog_old(u3n_prog* sep_u)
 {
   c3_w cab_w = sizeof(u3j_site) * sep_u->cal_u.len_w,
+       wib_w = sizeof(u3n_wild) * sep_u->wil_u.len_w,
        reb_w = sizeof(u3j_rite) * sep_u->reg_u.len_w,
        lib_w = sizeof(u3_noun) * sep_u->lit_u.len_w,
        meb_w = sizeof(u3n_memo) * sep_u->mem_u.len_w,
        pod_w = sep_u->lit_u.len_w % 2,
        ped_w = sep_u->mem_u.len_w % 2,
-       dat_w = cab_w + reb_w + lib_w + meb_w +
+       dat_w = cab_w + wib_w + reb_w + lib_w + meb_w +
                (pod_w * sizeof(u3_noun)) + (ped_w * sizeof(u3n_memo));
 
   u3n_prog* pog_u     = u3a_malloc(sizeof(u3n_prog) + dat_w);
@@ -776,8 +812,11 @@ _n_prog_old(u3n_prog* sep_u)
   pog_u->cal_u.len_w = sep_u->cal_u.len_w;
   pog_u->cal_u.sit_u = (u3j_site*) (pog_u->mem_u.sot_u + pog_u->mem_u.len_w + ped_w);
 
+  pog_u->wil_u.len_w = sep_u->wil_u.len_w;
+  pog_u->wil_u.sot_u = (u3n_wild*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+
   pog_u->reg_u.len_w = sep_u->reg_u.len_w;
-  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->wil_u.sot_u + pog_u->wil_u.len_w);
 
   memcpy(pog_u->lit_u.non, sep_u->lit_u.non, dat_w);
   return pog_u;
@@ -811,6 +850,7 @@ _n_prog_asm(u3_noun ops, u3n_prog* pog_u, u3_noun sip)
   c3_s    lit_s  = 0,
           cal_s  = 0,
           mem_s  = 0,
+          wil_s  = 0,
           reg_s  = 0;
   c3_w    i_w    = pog_u->byc_u.len_w-1;
 
@@ -841,6 +881,23 @@ _n_prog_asm(u3_noun ops, u3n_prog* pog_u, u3_noun sip)
         default:
           u3_assert(0);
           return;
+
+        /* wild index args */
+        case WLDB: case WKDB: {
+          u3n_wild* wil_u;
+          c3_h sip_l  = u3h(sip);
+          u3_noun tmp = sip;
+          sip = u3k(u3t(sip));
+          u3z(tmp);
+          _n_prog_asm_inx(buf_y, &i_w, wil_s, cod);
+          wil_u        = &(pog_u->wil_u.sot_u[wil_s++]);
+          wil_u->sip_l = sip_l;
+          // [op_y, fbk_w, clu, nef]
+          wil_u->clu   = u3k(u3h(u3t(u3t(op))));
+          wil_u->nef   = u3k(u3t(u3t(u3t(op))));
+          wil_u->fun_f = u3j_wild_resolve(wil_u->clu, wil_u->nef);
+          break;
+        }
 
         /* memo index args */
         case SKIB: case SLIB: {
@@ -965,10 +1022,11 @@ _n_prog_from_ops(u3_noun ops)
        cal_w = 0,
        reg_w = 0,
        lit_w = 0,
-       mem_w = 0;
+       mem_w = 0,
+       wil_w = 0;
 
-  sip   = _n_melt(ops, &byc_w, &cal_w, &reg_w, &lit_w, &mem_w);
-  pog_u = _n_prog_new(byc_w, cal_w, reg_w, lit_w, mem_w);
+  sip   = _n_melt(ops, &byc_w, &cal_w, &reg_w, &lit_w, &mem_w, &wil_w);
+  pog_u = _n_prog_new(byc_w, cal_w, reg_w, lit_w, mem_w, wil_w);
   _n_prog_asm(ops, pog_u, sip);
   return pog_u;
 }
@@ -1142,6 +1200,30 @@ _n_bint(u3_noun* ops, u3_noun hif, u3_noun nef, c3_o los_o, c3_o tel_o)
         // overflows to SALT / SAST
         ++tot_w; _n_emit(ops, (c3y == los_o) ? BALT : BAST);
         break;
+
+      case c3__wild: {
+        //  Soundness: only constant `[1 [label ver digest]]` clues may bypass
+        //  clue evaluation; non-constant clues must execute and discard.
+        if ( (c3n == u3du(hod)) || (1 != u3h(hod)) ) {
+          tot_w += _n_comp(ops, hod, c3n, c3n);
+          ++tot_w; _n_emit(ops, TOSS);
+          tot_w += _n_comp(ops, nef, los_o, tel_o);
+          break;
+        }
+        u3_noun clu = u3t(hod);
+        u3j_wild_fn fun_f = u3j_wild_resolve(clu, nef);
+        if ( NULL == fun_f ) {
+          //  Unarmed %wild: zero bytecode overhead, preserve tail calls.
+          tot_w += _n_comp(ops, nef, los_o, tel_o);
+          break;
+        }
+        u3_noun fbk = u3_nul;
+        c3_w  fbk_w = _n_comp(&fbk, nef, los_o, tel_o);
+        c3_y  op_y  = (c3y == los_o) ? WLDB : WKDB; // overflows to WLDS / WKDS
+        ++tot_w; _n_emit(ops, u3nq(op_y, fbk_w, u3k(clu), u3k(nef)));
+        tot_w += fbk_w; _n_apen(ops, fbk);
+        break;
+      }
 
       case c3__memo: {
         u3_noun mem = u3_nul;
@@ -1824,6 +1906,10 @@ _cn_prog_free(u3n_prog* pog_u)
   for (dex_w = 0; dex_w < pog_u->cal_u.len_w; ++dex_w) {
     u3j_site_lose(&(pog_u->cal_u.sit_u[dex_w]));
   }
+  for (dex_w = 0; dex_w < pog_u->wil_u.len_w; ++dex_w) {
+    u3z(pog_u->wil_u.sot_u[dex_w].clu);
+    u3z(pog_u->wil_u.sot_u[dex_w].nef);
+  }
   for (dex_w = 0; dex_w < pog_u->reg_u.len_w; ++dex_w) {
     u3j_rite_lose(&(pog_u->reg_u.rit_u[dex_w]));
   }
@@ -2267,6 +2353,7 @@ _n_burn(u3n_prog* pog_u, u3_noun bus, c3_ys mov, c3_ys off)
   u3j_site* sit_u;
   u3j_rite* rit_u;
   u3n_memo* mem_u;
+  u3n_wild* wil_u;
   c3_y *pog = pog_u->byc_u.ops_y;
   c3_w sip_w, ip_w = 0;
   u3_noun* top;
@@ -2997,6 +3084,72 @@ _n_burn(u3n_prog* pog_u, u3_noun bus, c3_ys mov, c3_ys off)
     edit_in:
       *top = u3i_edit(*top, x, o);
       BURN();
+
+    do_wlds:
+      x = _n_resh(pog, &ip_w);
+      goto wild_lose_in;
+
+    do_wldb:
+      x = pog[ip_w++];
+    wild_lose_in:
+      wil_u = &(pog_u->wil_u.sot_u[x]);
+      top   = _n_peek(off);
+      u3t_off(noc_o);
+      x = (NULL != wil_u->fun_f) ? wil_u->fun_f(*top) : u3_none;
+      u3t_on(noc_o);
+      if ( u3_none != x ) {
+        if ( c3y == u3j_wild_test_mode() ) {
+          u3t_off(noc_o);
+          o = u3n_nock_on(u3k(*top), u3k(wil_u->nef));
+          u3t_on(noc_o);
+          if ( c3n == u3r_sing(x, o) ) {
+            u3l_log("wild-test: mismatch! jet %x, nock %x",
+                    u3r_mug(x), u3r_mug(o));
+            u3z(x);
+            u3z(o);
+            u3m_bail(c3__fail);
+            return u3_none;
+          }
+          u3z(o);
+          top = _n_peek(off);
+        }
+        u3z(*top);
+        *top = x;
+        ip_w += wil_u->sip_l;
+      }
+      BURN();
+
+    do_wkds:
+      x = _n_resh(pog, &ip_w);
+      goto wild_keep_in;
+
+    do_wkdb:
+      x = pog[ip_w++];
+    wild_keep_in:
+      wil_u = &(pog_u->wil_u.sot_u[x]);
+      top   = _n_peek(off);
+      u3t_off(noc_o);
+      x = (NULL != wil_u->fun_f) ? wil_u->fun_f(*top) : u3_none;
+      u3t_on(noc_o);
+      if ( u3_none != x ) {
+        if ( c3y == u3j_wild_test_mode() ) {
+          u3t_off(noc_o);
+          o = u3n_nock_on(u3k(*top), u3k(wil_u->nef));
+          u3t_on(noc_o);
+          if ( c3n == u3r_sing(x, o) ) {
+            u3l_log("wild-test: mismatch! jet %x, nock %x",
+                    u3r_mug(x), u3r_mug(o));
+            u3z(x);
+            u3z(o);
+            u3m_bail(c3__fail);
+            return u3_none;
+          }
+          u3z(o);
+        }
+        _n_push(mov, off, x);
+        ip_w += wil_u->sip_l;
+      }
+      BURN();
   }
 }
 
@@ -3082,6 +3235,15 @@ _cn_take_prog_dat(u3n_prog* dst_u, u3n_prog* src_u)
                   &(src_u->cal_u.sit_u[i_w]));
   }
 
+  for ( i_w = 0; i_w < src_u->wil_u.len_w; ++i_w ) {
+    u3n_wild* swi_u = &(src_u->wil_u.sot_u[i_w]);
+    u3n_wild* dwi_u = &(dst_u->wil_u.sot_u[i_w]);
+    dwi_u->sip_l    = swi_u->sip_l;
+    dwi_u->clu      = u3a_take(swi_u->clu);
+    dwi_u->nef      = u3a_take(swi_u->nef);
+    dwi_u->fun_f    = swi_u->fun_f;
+  }
+
   for ( i_w = 0; i_w < src_u->reg_u.len_w; ++i_w ) {
     u3j_rite_take(&(dst_u->reg_u.rit_u[i_w]),
                   &(src_u->reg_u.rit_u[i_w]));
@@ -3102,7 +3264,8 @@ _cn_take_prog_cb(c3_w pog_w)
                         pog_u->cal_u.len_w,
                         pog_u->reg_u.len_w,
                         pog_u->lit_u.len_w,
-                        pog_u->mem_u.len_w);
+                        pog_u->mem_u.len_w,
+                        pog_u->wil_u.len_w);
     memcpy(gop_u->byc_u.ops_y, pog_u->byc_u.ops_y, pog_u->byc_u.len_w + pad_w);
   }
   else {
@@ -3153,6 +3316,24 @@ _cn_reap_prog_dat(u3n_prog* dst_u, u3n_prog* src_u)
   for ( i_w = 0; i_w < src_u->cal_u.len_w; ++i_w ) {
     u3j_site_reap(&(dst_u->cal_u.sit_u[i_w]),
                   &(src_u->cal_u.sit_u[i_w]));
+  }
+
+  for ( i_w = 0; i_w < src_u->wil_u.len_w; ++i_w ) {
+    u3n_wild* dwi_u = &(dst_u->wil_u.sot_u[i_w]);
+    u3n_wild* swi_u = &(src_u->wil_u.sot_u[i_w]);
+
+    if ( dwi_u->clu != swi_u->clu ) {
+      u3_noun clu = u3a_take(swi_u->clu);
+      u3a_lose_later(dwi_u->clu);
+      dwi_u->clu = clu;
+    }
+    if ( dwi_u->nef != swi_u->nef ) {
+      u3_noun nef = u3a_take(swi_u->nef);
+      u3a_lose_later(dwi_u->nef);
+      dwi_u->nef = nef;
+    }
+    if ( dwi_u->sip_l != swi_u->sip_l ) dwi_u->sip_l = swi_u->sip_l;
+    if ( dwi_u->fun_f != swi_u->fun_f ) dwi_u->fun_f = swi_u->fun_f;
   }
 
   for ( i_w = 0; i_w < src_u->reg_u.len_w; ++i_w ) {
@@ -3228,6 +3409,7 @@ _cn_meas_size(u3n_prog* pog_u)
        + (c3_d)sizeof(u3_noun)  * pog_u->lit_u.len_w
        + (c3_d)sizeof(u3n_memo) * pog_u->mem_u.len_w
        + (c3_d)sizeof(u3j_site) * pog_u->cal_u.len_w
+       + (c3_d)sizeof(u3n_wild) * pog_u->wil_u.len_w
        + (c3_d)sizeof(u3j_rite) * pog_u->reg_u.len_w;
 }
 
@@ -3307,10 +3489,15 @@ _n_ream(u3_noun kev)
   pog_u->lit_u.non   = (u3_noun*) (pog_u->byc_u.ops_y + pog_u->byc_u.len_w + pad_w);
   pog_u->mem_u.sot_u = (u3n_memo*) (pog_u->lit_u.non + pog_u->lit_u.len_w + pod_w);
   pog_u->cal_u.sit_u = (u3j_site*) (pog_u->mem_u.sot_u + pog_u->mem_u.len_w + ped_w);
-  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+  pog_u->wil_u.sot_u = (u3n_wild*) (pog_u->cal_u.sit_u + pog_u->cal_u.len_w);
+  pog_u->reg_u.rit_u = (u3j_rite*) (pog_u->wil_u.sot_u + pog_u->wil_u.len_w);
 
   for ( c3_w i_w = 0; i_w < pog_u->cal_u.len_w; ++i_w ) {
     u3j_site_ream(&(pog_u->cal_u.sit_u[i_w]));
+  }
+  for ( c3_w i_w = 0; i_w < pog_u->wil_u.len_w; ++i_w ) {
+    u3n_wild* wil_u = &(pog_u->wil_u.sot_u[i_w]);
+    wil_u->fun_f = u3j_wild_resolve(wil_u->clu, wil_u->nef);
   }
 }
 
@@ -3340,6 +3527,11 @@ _n_prog_mark(u3n_prog* pog_u)
 
   for ( i_w = 0; i_w < pog_u->cal_u.len_w; ++i_w ) {
     tot_w += u3j_site_mark(&(pog_u->cal_u.sit_u[i_w]));
+  }
+
+  for ( i_w = 0; i_w < pog_u->wil_u.len_w; ++i_w ) {
+    tot_w += u3a_mark_noun(pog_u->wil_u.sot_u[i_w].clu);
+    tot_w += u3a_mark_noun(pog_u->wil_u.sot_u[i_w].nef);
   }
 
   for ( i_w = 0; i_w < pog_u->reg_u.len_w; ++i_w ) {

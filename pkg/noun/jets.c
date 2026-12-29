@@ -2,6 +2,8 @@
 
 #include "jets.h"
 
+#include <stdlib.h>
+
 #include "allocate.h"
 #include "hashtable.h"
 #include "imprison.h"
@@ -19,6 +21,35 @@
 #include "xtract.h"
 
 //static c3_d _calls_d = 0;
+
+/* Generation counter for cold-state mutations, powering the per-site
+** unregistered-core negative cache on u3j_site.neg_w.  Always >= 1 so
+** neg_w == 0 means "not negatively cached".
+*/
+static c3_w _cj_gen_w        = 1;
+static c3_t _cj_neg_env_init = 0;
+static c3_o _cj_neg_off_o    = c3n;
+
+static inline c3_o
+_cj_neg_enabled(void)
+{
+  if ( !_cj_neg_env_init ) {
+    _cj_neg_env_init = 1;
+    const c3_c* s = getenv("U3_NEG_CACHE_OFF");
+    if ( s && ('1' == s[0]) ) {
+      _cj_neg_off_o = c3y;
+    }
+  }
+  return (c3y == _cj_neg_off_o) ? c3n : c3y;
+}
+
+static inline void
+_cj_gen_bump(void)
+{
+  if ( 0 == ++_cj_gen_w ) {
+    _cj_gen_w = 1;
+  }
+}
 
 /**  Functions.
 **/
@@ -592,11 +623,14 @@ _cj_spot_cold(u3_noun cor, u3_weak* bar)
  *                 location is produced at *loc. RETAIN.
  */
 static u3_weak
-_cj_spot_hot(u3_noun cor, u3_noun bas, u3_noun* loc)
+_cj_spot_hot(u3_noun cor, u3_noun bas, u3_noun* loc, c3_o* hit_o)
 {
   u3_noun bat = u3h(cor);
   u3_weak act = u3_none,
           hot = u3h_get(u3H->rod_u.jed.hot_p, bas);
+  if ( hit_o ) {
+    *hit_o = (u3_none != hot) ? c3y : c3n;
+  }
   if ( u3_none != hot ) {
     u3_noun reg, jax, hap, bal;
     c3_l    jax_l;
@@ -610,22 +644,25 @@ _cj_spot_hot(u3_noun cor, u3_noun bas, u3_noun* loc)
   return act;
 }
 
-/* _cj_spot(): find location of cor. expensive. RETAIN.
- *             bas is complicated to make it easy to cache bashes.
- *             you can safely ignore it by passing NULL. Otherwise,
- *             if it points to u3_none, and no location is found,
- *             a bash will be PRODUCED there. if it contains a bash,
- *             that will be used instead of calling _cj_bash.
+/* _cj_spot_ex(): find location of cor. expensive. RETAIN.
+ *                If `neg_o` is non-NULL, sets `*neg_o = c3y` iff `cor`'s
+ *                battery is completely absent from both cold and hot tables
+ *                (meaning no payload for this battery can match until cold
+ *                state changes).
  */
 static u3_weak
-_cj_spot(u3_noun cor, u3_weak* bas)
+_cj_spot_ex(u3_noun cor, u3_weak* bas, c3_o* neg_o)
 {
+  if ( neg_o ) {
+    *neg_o = c3n;
+  }
   if ( c3y == u3ud(cor) ) return u3_none;
 
   u3_weak bak = u3_none,
           bar = u3_none,
           reg = u3_none,
           loc = _cj_spot_cold(cor, &bar);
+  c3_o    bar_none_o = (u3_none == bar) ? c3y : c3n;
 
   if ( NULL == bas ) {
     bas = &bak;
@@ -645,12 +682,14 @@ _cj_spot(u3_noun cor, u3_weak* bas)
     }
 
     if ( !(u3C.wag_h & u3o_hashless) ) {
-      u3_weak act = _cj_spot_hot(cor, *bas, &loc);
+      c3_o    hot_hit_o = c3n;
+      u3_weak act = _cj_spot_hot(cor, *bas, &loc, &hot_hit_o);
       if ( u3_none != act ) {
         reg = _cj_gust(reg, _cj_loc_axe(loc), _cj_loc_pel(loc), u3k(loc));
         u3_noun bat_sole = u3m_sole_home(u3k(u3h(cor)));
         u3_noun val = u3m_sole_home(u3nc(u3k(*bas), u3k(reg)));
         u3h_put(u3h_need(&u3R->jed.cod_p, 0), bat_sole, val);
+        _cj_gen_bump();
         u3z(bat_sole);
         /* caution: could overwrites old value, debug batteries etc.
         **          old value contains old _cj_jit (from different
@@ -660,6 +699,12 @@ _cj_spot(u3_noun cor, u3_weak* bas)
         loc = u3m_sole_home(loc);
         u3h_put(u3h_need(&u3R->jed.war_p, 0), loc, u3m_sole_home(act));
       }
+      else if ( neg_o && (c3y == bar_none_o) && (c3n == hot_hit_o) ) {
+        *neg_o = c3y;
+      }
+    }
+    else if ( neg_o && (c3y == bar_none_o) ) {
+      *neg_o = c3y;
     }
   }
   if ( u3_none != bak ) {
@@ -669,6 +714,12 @@ _cj_spot(u3_noun cor, u3_weak* bas)
     u3z(reg);
   }
   return loc;
+}
+
+static u3_weak
+_cj_spot(u3_noun cor, u3_weak* bas)
+{
+  return _cj_spot_ex(cor, bas, NULL);
 }
 
 /* _cj_cast(): create a u3j_fink that can be used to efficiently verify
@@ -833,6 +884,7 @@ u3j_boot(c3_o nuu_o)
     u3h_free(u3R->jed.hot_p);
   }
   u3R->jed.hot_p = u3h_new();
+  _cj_gen_bump();
 
   return _cj_install(u3D.ray_u, 1,
                      (c3_l) (long long) u3D.dev_u[0].par_u,
@@ -1195,6 +1247,7 @@ _cj_hank_fill(u3j_hank* han_u, u3_noun tam, u3_noun cor)
       sit_u->loc   = u3k(loc);
       sit_u->fin_p = _cj_cast(cor, loc);
       sit_u->fon_o = c3y;
+      sit_u->neg_w = 0;
       if ( 0 == (sit_u->axe = _cj_axis(fol)) ) {
         sit_u->jet_o = c3n;
         sit_u->pog_p = _cj_prog(loc, fol);
@@ -1438,6 +1491,7 @@ u3j_site_take(u3j_site* dst_u, u3j_site* src_u)
   dst_u->bat   = u3_none;
   dst_u->bas   = u3_none;
   dst_u->pog_p = 0;
+  dst_u->neg_w = 0;
 
   if ( u3_none == src_u->loc ) {
     dst_u->loc   = u3_none;
@@ -1483,6 +1537,7 @@ u3j_site_merge(u3j_site* dst_u, u3j_site* src_u)
     dst_u->cop_u = src_u->cop_u;
     dst_u->ham_u = src_u->ham_u;
     dst_u->jet_o = src_u->jet_o;
+    dst_u->neg_w = 0;
 
     if ( dst_u->fin_p != src_u->fin_p ) {
       if ( c3y == dst_u->fon_o )  {
@@ -1568,6 +1623,7 @@ u3j_site_reap(u3j_site* dst_u, u3j_site* src_u)
   if ( dst_u->cop_u != src_u->cop_u ) dst_u->cop_u = src_u->cop_u;
   if ( dst_u->ham_u != src_u->ham_u ) dst_u->ham_u = src_u->ham_u;
   if ( dst_u->jet_o != src_u->jet_o ) dst_u->jet_o = src_u->jet_o;
+  if ( 0 != dst_u->neg_w )            dst_u->neg_w = 0;
 
   if ( dst_u->fin_p != src_u->fin_p ) {
     u3p(u3j_fink) fin_p = ( c3y == src_u->fon_o )
@@ -1588,6 +1644,7 @@ u3j_site_reap(u3j_site* dst_u, u3j_site* src_u)
 void
 u3j_site_ream(u3j_site* sit_u)
 {
+  sit_u->neg_w = 0;
   if ( u3_none != sit_u->loc ) {
     u3z(sit_u->lab);
     sit_u->jet_o = _cj_nail(sit_u->loc, sit_u->axe,
@@ -1615,6 +1672,7 @@ _cj_site_lock(u3_noun loc, u3_noun cor, u3j_site* sit_u)
     u3m_hold();
     sit_u->pog_p = pog_p;
     sit_u->bat   = bat;
+    sit_u->neg_w = 0;
     u3m_hold_done();
 
     if ( u3_none != old ) {
@@ -1695,6 +1753,13 @@ static u3_weak
 _cj_site_kick(u3_noun cor, u3j_site* sit_u)
 {
   u3_weak loc, pro;
+  c3_o    neg_o = c3n;
+
+  if ( (sit_u->neg_w == _cj_gen_w) &&
+       (c3y == u3du(cor)) &&
+       (u3h(cor) == sit_u->bat) ) {
+    return u3_none;
+  }
 
   loc = pro = u3_none;
 
@@ -1706,7 +1771,7 @@ _cj_site_kick(u3_noun cor, u3j_site* sit_u)
   }
 
   if ( u3_none == loc ) {
-    loc = _cj_spot(cor, &(sit_u->bas));
+    loc = _cj_spot_ex(cor, &(sit_u->bas), &neg_o);
     if ( u3_none != loc ) {
       u3p(u3j_fink) fon_p = 0;
       u3_weak  lod   = u3_none;
@@ -1739,6 +1804,7 @@ _cj_site_kick(u3_noun cor, u3j_site* sit_u)
         sit_u->lab   = lab;
         sit_u->cop_u = cop_u;
         sit_u->ham_u = ham_u;
+        sit_u->neg_w = 0;
         u3m_hold_done();
       }
       pro = _cj_site_kick_hot(loc, cor, sit_u, c3y);
@@ -1755,6 +1821,17 @@ _cj_site_kick(u3_noun cor, u3j_site* sit_u)
 
   if ( u3_none == pro ) {
     _cj_site_lock(loc, cor, sit_u);
+    if ( (u3_none == loc) &&
+         (u3_none == sit_u->loc) &&
+         (c3y == neg_o) &&
+         (c3y == _cj_neg_enabled()) &&
+         (u3_none != sit_u->bat) &&
+         (0 != sit_u->pog_p) ) {
+      sit_u->neg_w = _cj_gen_w;
+    }
+    else {
+      sit_u->neg_w = 0;
+    }
   }
 
   return pro;
@@ -1832,6 +1909,7 @@ u3j_gate_prep(u3j_site* sit_u, u3_noun cor)
   sit_u->bas   = u3_none;
   sit_u->axe   = 2;
   sit_u->bat   = cor; // a lie, this isn't really the battery!
+  sit_u->neg_w = 0;
   sit_u->loc   = loc = _cj_spot(cor, &(sit_u->bas));
   sit_u->pog_p = _cj_prog(loc, u3h(cor));
   if ( u3_none != loc ) {
@@ -2001,6 +2079,7 @@ _cj_mine(u3_noun cey, u3_noun cor, u3_noun bas)
     u3_noun bat_sole = u3m_sole_home(u3k(bat));
     act   = u3nq(jax_l, hap, bal, _cj_jit(jax_l, bat_sole));
     u3h_put(u3h_need(&u3R->jed.cod_p, 0), bat_sole, u3m_sole_home(u3nc(u3k(bas), reg)));
+    _cj_gen_bump();
     u3h_put(u3h_need(&u3R->jed.war_p, 0), loc, u3m_sole_home(act)); // see note in _cj_spot
     u3z(pel); u3z(axe); u3z(bat_sole);
   }
@@ -2218,6 +2297,7 @@ u3j_reap(u3a_jets jed_u)
   if ( jed_u.cod_p ) {
     u3h_uni(u3h_need(&u3R->jed.cod_p, 0), jed_u.cod_p);
     u3h_free(jed_u.cod_p);
+    _cj_gen_bump();
   }
 
   if ( jed_u.han_p ) {
@@ -2352,6 +2432,7 @@ u3j_ream(void)
   u3z(rel);
 
   u3h_walk(u3R->jed.han_p, _cj_ream_hank);
+  _cj_gen_bump();
 }
 
 /* _cj_prune_mark(): u3h_walk callback, marking a key-value pair.
@@ -2522,6 +2603,9 @@ u3j_prune(c3_w* tot_w, c3_w* dea_w)
   }
 
   u3h_walk_with(ctx_u.dea_p, _cj_prune_drop, &num_w);
+  if ( num_w > 0 ) {
+    _cj_gen_bump();
+  }
 
   u3h_free(ctx_u.dea_p);
   u3h_free(ctx_u.kep_p);
@@ -2557,6 +2641,7 @@ u3j_load(u3_noun rel)
   }
 
   u3z(rel);
+  _cj_gen_bump();
 }
 
 /* _cj_fink_mark(): mark a u3j_fink for gc.

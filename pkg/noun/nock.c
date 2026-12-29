@@ -940,6 +940,7 @@ _n_prog_asm(u3_noun ops, u3n_prog* pog_u, u3_noun sip)
           sit_u->cop_u = NULL;
           sit_u->ham_u = NULL;
           sit_u->fin_p = 0;
+          sit_u->neg_w = 0;
           break;
         }
       }
@@ -1772,6 +1773,7 @@ _n_find(u3_noun pre, u3_noun fol)
           sit_u->bat   = u3_none;
           sit_u->pog_p = 0;
           sit_u->fon_o = c3n;
+          sit_u->neg_w = 0;
         }
         u3h_put(u3h_need(&u3R->byc.har_p, 0), key, _cn_of_prog(old));
         u3z(key);

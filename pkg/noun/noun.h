@@ -21,6 +21,7 @@
 #include "retrieve.h"
 #include "trace.h"
 #include "urth.h"
+#include "wild.h"
 #include "xtract.h"
 
 #endif /* ifndef U3_NOUN_H */

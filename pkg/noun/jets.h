@@ -124,6 +124,7 @@
         u3j_core*     cop_u;          //  jet core
         u3j_harm*     ham_u;          //  jet arm
         u3p(u3j_fink) fin_p;          //  fine check
+        c3_w          neg_w;          //  negative-cache cold-state gen (0=none)
       } u3j_site;
 
       /* u3j_hank: cached hook information.

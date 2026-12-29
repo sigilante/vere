@@ -8,6 +8,7 @@
 #include "c3/c3.h"
 #include "jets.h"
 #include "types.h"
+#include "wild.h"
 #include "zave.h"
 
   /** Data structures.
@@ -21,6 +22,15 @@
     u3_noun key;
     u3z_cid cid;
   } u3n_memo;
+
+  /* u3n_wild: stateless %wild hint site (compile-time bound)
+   */
+  typedef struct {
+    c3_h        sip_l;                // bytecode bytes to skip on hit
+    u3_noun     clu;                  // [label ver digest]
+    u3_noun     nef;                  // wrapped body formula (for ream/test)
+    u3j_wild_fn fun_f;                // resolved val-or-punt driver (or NULL)
+  } u3n_wild;
 
   /* u3n_prog: program compiled from nock
    */
@@ -42,6 +52,10 @@
       c3_h      len_w;                // number of calls sites
       u3j_site* sit_u;                // array of sites
     } cal_u;                          // call site data
+    struct {
+      c3_h      len_w;                // number of %wild hint sites
+      u3n_wild* sot_u;                // array of %wild sites
+    } wil_u;                          // %wild site data
     struct {
       c3_h      len_w;                // number of registration sites
       u3j_rite* rit_u;                // array of sites
